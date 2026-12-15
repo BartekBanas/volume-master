@@ -40,7 +40,11 @@ async function popup(initial = {}) {
       async sendMessage(message) {
         switch (message.type) {
           case "reset": await reset.promise; state.percent = 100; break;
-          case "setGain": state.percent = message.percent; state.bypassed = false; break;
+          case "setGain":
+          case "setTarget":
+            state[message.type === "setGain" ? "percent" : "target"] = message.percent;
+            if (!message.preserveBypass) state.bypassed = false;
+            break;
           case "setBypassed": state.bypassed = message.bypassed; break;
           case "getState": break;
           default: return;
@@ -65,4 +69,31 @@ test("delayed reset cannot overwrite a newer slider drag", async () => {
   assert.equal(state.percent, 2000);
   assert.match(element("#readout").innerHTML, /^2000</);
   assert.equal(slider.value, "2000");
+});
+
+test("enabling granular mode snaps saved volume without starting capture", async () => {
+  const { element, state } = await popup({ bypassed: true });
+  element("#granularity-on").click();
+  await flush();
+  assert.equal(state.bypassed, true);
+  assert.equal(state.percent, 100);
+  assert.match(element("#readout").innerHTML, /^100</);
+  assert.equal(element("#slider").value, "11");
+  element("#unit-db").click();
+  await flush();
+  assert.match(element("#readout").innerHTML, /^0\.0</);
+  element("#bypassed").click();
+  await flush();
+  assert.equal(state.bypassed, false);
+  assert.equal(state.percent, 100);
+});
+
+test("granular compression snaps the target and leaves saved gain alone", async () => {
+  const { element, state } = await popup({ bypassed: true, compression: true, target: 57 });
+  element("#granularity-on").click();
+  await flush();
+  assert.equal(state.bypassed, true);
+  assert.equal(state.target, 60);
+  assert.equal(state.percent, 112);
+  assert.match(element("#readout").innerHTML, /^60</);
 });

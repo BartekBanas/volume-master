@@ -274,14 +274,16 @@ async function bypass(tabId: number): Promise<TabStateView> {
   return view({ ...getTabSettings(tabId), captured: false }, true);
 }
 
-/** Apply a change and turn Bypassed off, capturing with the remembered values. */
+/** Slider gestures start capture. Snapping a saved setting preserves Bypass. */
 async function applyToTab(
   tabId: number,
   patch: Partial<TabSettings>,
   messages: OffscreenRequest[],
+  preserveBypass = false,
 ): Promise<TabStateView> {
   try {
     const state = await remember(tabId, patch, messages);
+    if (!state.captured && preserveBypass) return view(state, true);
     if (!state.captured) await capture(tabId, state);
     return await settle(tabId, { ...state, captured: true });
   } catch {
@@ -289,21 +291,21 @@ async function applyToTab(
   }
 }
 
-async function setGain(tabId: number, percent: number): Promise<TabStateView> {
+async function setGain(tabId: number, percent: number, preserveBypass = false): Promise<TabStateView> {
   return whenCapturable(tabId, () => {
     const snapped = snapPercent(percent);
     return applyToTab(tabId, { percent: snapped }, [
       { target: "offscreen", type: "setGain", tabId, percent: snapped },
-    ]);
+    ], preserveBypass);
   });
 }
 
-async function setTarget(tabId: number, percent: number): Promise<TabStateView> {
+async function setTarget(tabId: number, percent: number, preserveBypass = false): Promise<TabStateView> {
   return whenCapturable(tabId, () => {
     const snapped = snapTarget(percent);
     return applyToTab(tabId, { target: snapped }, [
       { target: "offscreen", type: "setTarget", tabId, percent: snapped },
-    ]);
+    ], preserveBypass);
   });
 }
 
@@ -392,9 +394,9 @@ async function dispatch(message: BackgroundRequest): Promise<unknown> {
     case "unwatchMeter":
       return watchMeter(null);
     case "setGain":
-      return setGain(message.tabId, message.percent);
+      return setGain(message.tabId, message.percent, message.preserveBypass);
     case "setTarget":
-      return setTarget(message.tabId, message.percent);
+      return setTarget(message.tabId, message.percent, message.preserveBypass);
     case "setIntensity":
       return setIntensity(message.tabId, message.intensity);
     case "setBypassed":

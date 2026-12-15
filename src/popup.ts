@@ -395,7 +395,7 @@ bypassedChip.addEventListener("click", () => {
 
 function chooseUnit(next: VolumeUnit): void {
   setUnit(next);
-  paintReadout(valueFromSlider());
+  paintReadout(compressionOn() ? last.target : last.percent);
   void writeSettings({ unit: next });
 }
 
@@ -428,15 +428,15 @@ for (const g of GRANULARITY_LEVELS) {
   granularityButtons[g].addEventListener("click", () => chooseGranularity(g));
 }
 
-/** Snap a captured tab to the nearest stop when granularity changes. Never captures. */
+/** Snap the current tab to the nearest stop when granularity changes. Never captures. */
 function applyGranularity(): void {
   paintMode(true);
-  if (!isGranular() || !last.capturable || last.bypassed || tabId === undefined) return;
+  if (!isGranular() || !last.capturable || tabId === undefined) return;
   const value = valueFromSlider();
   if (compressionOn()) {
-    void apply((id) => ({ target: "background", type: "setTarget", tabId: id, percent: value }));
+    void apply((id) => ({ target: "background", type: "setTarget", tabId: id, percent: value, preserveBypass: true }));
   } else {
-    void apply((id) => ({ target: "background", type: "setGain", tabId: id, percent: value }));
+    void apply((id) => ({ target: "background", type: "setGain", tabId: id, percent: value, preserveBypass: true }));
   }
 }
 
@@ -458,7 +458,7 @@ function applySettings(next: Settings): void {
   setGranularityUI(next.granularity);
   if (next.unit !== unit) {
     setUnit(next.unit);
-    paintReadout(valueFromSlider());
+    paintReadout(compressionOn() ? last.target : last.percent);
   }
   if (granularityChanged) {
     applyGranularity();

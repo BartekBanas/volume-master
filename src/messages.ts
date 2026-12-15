@@ -25,8 +25,8 @@ export const DEFAULT_INTENSITY = 0.5;
 
 export type BackgroundRequest =
   | { target: "background"; type: "getState"; tabId: number }
-  | { target: "background"; type: "setGain"; tabId: number; percent: number }
-  | { target: "background"; type: "setTarget"; tabId: number; percent: number }
+  | { target: "background"; type: "setGain"; tabId: number; percent: number; preserveBypass?: boolean }
+  | { target: "background"; type: "setTarget"; tabId: number; percent: number; preserveBypass?: boolean }
   | { target: "background"; type: "setIntensity"; tabId: number; intensity: number }
   /** Restore the current mode's defaults. Never changes Bypassed. */
   | { target: "background"; type: "reset"; tabId: number }
