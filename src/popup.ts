@@ -349,7 +349,15 @@ async function apply(build: RequestFor, syncSlider = false): Promise<void> {
         console.warn("background unreachable", err);
         continue;
       }
-      if (state) paint(state, next.sync);
+      if (!state) continue;
+      const pending = queue[0];
+      if (pending && (next.sync || state.compression !== last.compression)) {
+        // A newer gesture owns the controls. Sync both controls from the
+        // final reply so a reset can still update the untouched one.
+        pending.sync = true;
+        continue;
+      }
+      paint(state, next.sync);
     }
   } finally {
     sending = false;
