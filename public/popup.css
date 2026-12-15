@@ -240,8 +240,13 @@ main.bypassed :is(.slider-wrap, footer) {
   pointer-events: none;
 }
 
+#main-view {
+  grid-template-rows: auto 1fr auto;
+}
+
 #settings-view {
   gap: 10px;
+  margin-bottom: -6px;
 }
 
 #app-version {
@@ -372,6 +377,7 @@ main.bypassed :is(.slider-wrap, footer) {
   /* Linear position ratio for the 100% mark; set from popup.ts. */
   --native-ratio: 0.333;
 
+  align-content: center;
   padding: 18px 16px 14px;
   border-radius: var(--radius);
   background: rgba(255, 255, 255, 0.025);
