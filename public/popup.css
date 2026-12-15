@@ -1,5 +1,6 @@
 :root {
   color-scheme: dark;
+  scrollbar-width: none;
 
   --bg: #0b0c10;
   --panel-base: #12141a;
@@ -28,16 +29,19 @@ html,
 body {
   margin: 0;
   background: var(--bg);
+  overflow: hidden;
 }
 
 body {
   width: 320px;
+  min-width: 100%;
   font: 13px/1.4 "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   color: var(--text);
   -webkit-font-smoothing: antialiased;
 }
 
 main {
+  min-height: 100vh;
   --panel: color-mix(in srgb, var(--panel-base), #050609 calc(var(--dim) * 55%));
   --glow-a: color-mix(in srgb, var(--fill-a) calc(10% + var(--heat) * 36%), transparent);
   --glow-b: color-mix(in srgb, var(--fill-b) calc(7% + var(--heat) * 28%), transparent);
