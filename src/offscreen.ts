@@ -195,7 +195,10 @@ function setTarget(tabId: number, percent: number): void {
   if (!graph) return;
   graph.target = percent;
   if (graph.compression && graph.leveler) {
-    param(graph.leveler, "target")?.setTargetAtTime(targetToRms(percent), ctx.currentTime, 0.02);
+    const target = param(graph.leveler, "target");
+    // The processor needs exact zero for mute and ramps gain over one block.
+    if (percent === 0) target?.setValueAtTime(0, ctx.currentTime);
+    else target?.setTargetAtTime(targetToRms(percent), ctx.currentTime, 0.02);
   }
 }
 
