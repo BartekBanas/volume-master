@@ -31,7 +31,7 @@ export type BackgroundRequest =
   /** Restore the current mode's defaults. Never changes Bypassed. */
   | { target: "background"; type: "reset"; tabId: number }
   | { target: "background"; type: "setBypassed"; tabId: number; bypassed: boolean }
-  | { target: "background"; type: "setLimiter"; enabled: boolean }
+  | { target: "background"; type: "setLimiter"; tabId: number; enabled: boolean }
   | { target: "background"; type: "setCompression"; tabId: number; enabled: boolean }
   | { target: "background"; type: "watchMeter"; tabId: number }
   | { target: "background"; type: "unwatchMeter" };
@@ -61,6 +61,7 @@ export type TabSettings = {
   target: number;
   intensity: number;
   compression: boolean;
+  limiter: boolean;
 };
 
 export type OffscreenTabState = TabSettings & { captured: boolean };
@@ -82,7 +83,7 @@ export type OffscreenRequest =
   | { target: "offscreen"; type: "setIntensity"; tabId: number; intensity: number }
   | { target: "offscreen"; type: "setCompression"; tabId: number; enabled: boolean }
   | { target: "offscreen"; type: "listStates" }
-  | { target: "offscreen"; type: "setLimiter"; enabled: boolean }
+  | { target: "offscreen"; type: "setLimiter"; tabId: number; enabled: boolean }
   | { target: "offscreen"; type: "detach"; tabId: number }
   | { target: "offscreen"; type: "getState"; tabId: number }
   | { target: "offscreen"; type: "isEmpty" }

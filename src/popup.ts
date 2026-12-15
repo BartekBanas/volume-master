@@ -470,18 +470,9 @@ function valueFromSlider(): number {
 }
 
 limiter.addEventListener("change", () => {
-  if (!limiter.checked) setClip(0);
-  void send({
-    target: "background",
-    type: "setLimiter",
-    enabled: limiter.checked,
-  })
-    .then((state) => {
-      if (!state) return;
-      limiter.checked = state.limiter;
-      if (!state.limiter) setClip(0);
-    })
-    .catch((err: unknown) => console.warn("background unreachable", err));
+  const enabled = limiter.checked;
+  if (!enabled) setClip(0);
+  void apply((id) => ({ target: "background", type: "setLimiter", tabId: id, enabled }));
 });
 
 /* limiter clip meter */
@@ -548,10 +539,10 @@ chrome.runtime.onMessage.addListener((message: PopupEvent) => {
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 tabId = tab?.id;
 if (tabId === undefined || !isCapturableUrl(tab?.url)) {
-  paint({ ...UNAVAILABLE, limiter: settings.limiter });
+  paint(UNAVAILABLE);
 } else {
   const state = await send({ target: "background", type: "getState", tabId });
-  paint(state ?? { ...UNAVAILABLE, limiter: settings.limiter });
+  paint(state ?? UNAVAILABLE);
   void chrome.runtime.sendMessage({
     target: "background",
     type: "watchMeter",

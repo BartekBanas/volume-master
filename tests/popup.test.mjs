@@ -46,6 +46,10 @@ async function popup(initial = {}) {
             if (!message.preserveBypass) state.bypassed = false;
             break;
           case "setBypassed": state.bypassed = message.bypassed; break;
+          case "setLimiter":
+            assert.equal(message.tabId, 1);
+            state.limiter = message.enabled;
+            break;
           case "getState": break;
           default: return;
         }
@@ -57,6 +61,16 @@ async function popup(initial = {}) {
   return { element, state, reset };
 }
 let instance = 0;
+
+test("the popup sends limiter changes for the active tab without starting capture", async () => {
+  const { element, state } = await popup({ bypassed: true });
+  const limiter = element("#limiter");
+  limiter.checked = false;
+  limiter.change();
+  await flush();
+  assert.equal(state.limiter, false);
+  assert.equal(state.bypassed, true);
+});
 
 test("delayed reset cannot overwrite a newer slider drag", async () => {
   const { element, state, reset } = await popup();

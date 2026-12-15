@@ -17,7 +17,6 @@ import {
   DEFAULT_SETTINGS,
   onSettingsChanged,
   readSettings,
-  writeSettings,
   type Settings,
 } from "./settings.js";
 import {
@@ -59,13 +58,6 @@ const settingsReady: Promise<void> = readSettings().then((loaded) => {
 onSettingsChanged((next) => {
   const previous = settings;
   settings = next;
-  if (next.limiter !== previous.limiter) {
-    void (async () => {
-      if (await hasOffscreen()) {
-        await sendOffscreen({ target: "offscreen", type: "setLimiter", enabled: next.limiter });
-      }
-    })();
-  }
   if (next.unit !== previous.unit) {
     void refreshBadges();
   }
@@ -179,7 +171,7 @@ async function capture(tabId: number, state: TabSettings): Promise<void> {
     percent: state.percent,
     targetPercent: state.target,
     intensity: state.intensity,
-    limiter: settings.limiter,
+    limiter: state.limiter,
     compression: state.compression,
   });
   if (!result?.ok) {
@@ -215,7 +207,7 @@ function view(state: OffscreenTabState, capturable: boolean): TabStateView {
     bypassed: !state.captured,
     compression: state.compression,
     capturable,
-    limiter: settings.limiter,
+    limiter: state.limiter,
   };
 }
 
@@ -239,10 +231,12 @@ async function watchMeter(tabId: number | null): Promise<void> {
   }
 }
 
-/** Persists the flag; the onSettingsChanged listener pushes it to the offscreen graph. */
-async function setLimiter(enabled: boolean): Promise<TabStateView> {
-  await writeSettings({ limiter: enabled });
-  return { ...view(DEFAULT_STATE, true), limiter: enabled };
+async function setLimiter(tabId: number, enabled: boolean): Promise<TabStateView> {
+  return whenCapturable(tabId, () =>
+    applyToTab(tabId, { limiter: enabled }, [
+      { target: "offscreen", type: "setLimiter", tabId, enabled },
+    ], true),
+  );
 }
 
 async function sendAll(messages: OffscreenRequest[]): Promise<void> {
@@ -386,7 +380,7 @@ async function dispatch(message: BackgroundRequest): Promise<unknown> {
     case "getState":
       return getState(message.tabId);
     case "setLimiter":
-      return setLimiter(message.enabled);
+      return setLimiter(message.tabId, message.enabled);
     case "setCompression":
       return setCompression(message.tabId, message.enabled);
     case "watchMeter":

@@ -5,13 +5,11 @@ export type Granularity = "off" | "on";
 export type Settings = {
   unit: VolumeUnit;
   granularity: Granularity;
-  limiter: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
   unit: "percent",
   granularity: "off",
-  limiter: true,
 };
 
 const STORAGE_KEY = "settings";
@@ -39,7 +37,6 @@ function normalize(raw: unknown): Settings {
   return {
     unit: value.unit === "db" ? "db" : DEFAULT_SETTINGS.unit,
     granularity: normalizeGranularity(value),
-    limiter: typeof value.limiter === "boolean" ? value.limiter : DEFAULT_SETTINGS.limiter,
   };
 }
 

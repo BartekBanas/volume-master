@@ -17,6 +17,7 @@ type Graph = {
   gain: GainNode;
   leveler: AudioWorkletNode;
   limiter: AudioWorkletNode;
+  limiterEnabled: boolean;
   /** Gain-mode volume. Retained while compression pins the GainNode at 1.0. */
   percent: number;
   /** Compression-mode target as a square-taper slider position; see targetToRms. */
@@ -152,6 +153,7 @@ async function attach(tabId: number, streamId: string, options: AttachOptions): 
     gain,
     leveler,
     limiter,
+    limiterEnabled: options.limiter,
     percent: options.percent,
     target: options.target,
     intensity: options.intensity,
@@ -190,10 +192,11 @@ function setIntensity(tabId: number, intensity: number): void {
   }
 }
 
-function setLimiter(enabled: boolean): void {
-  for (const graph of graphs.values()) {
-    setBypass(graph.limiter, enabled);
-  }
+function setLimiter(tabId: number, enabled: boolean): void {
+  const graph = graphs.get(tabId);
+  if (!graph) return;
+  setBypass(graph.limiter, enabled);
+  graph.limiterEnabled = enabled;
 }
 
 function setCompression(tabId: number, enabled: boolean): void {
@@ -212,6 +215,7 @@ function getState(tabId: number): OffscreenTabState {
         target: graph.target,
         intensity: graph.intensity,
         compression: graph.compression,
+        limiter: graph.limiterEnabled,
       }
     : {
         captured: false,
@@ -219,6 +223,7 @@ function getState(tabId: number): OffscreenTabState {
         target: DEFAULT_TARGET,
         intensity: DEFAULT_INTENSITY,
         compression: false,
+        limiter: true,
       };
 }
 
@@ -252,7 +257,7 @@ async function handle(message: OffscreenRequest): Promise<unknown> {
     case "listStates":
       return { ok: true, states: listStates() };
     case "setLimiter":
-      setLimiter(message.enabled);
+      setLimiter(message.tabId, message.enabled);
       return { ok: true };
     case "detach":
       await detach(message.tabId);

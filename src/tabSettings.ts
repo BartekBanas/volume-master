@@ -13,6 +13,7 @@ export const DEFAULT_TAB_SETTINGS: TabSettings = {
   target: DEFAULT_TARGET,
   intensity: DEFAULT_INTENSITY,
   compression: false,
+  limiter: true,
 };
 
 /**
@@ -29,6 +30,7 @@ function normalize(raw: unknown): TabSettings {
     target: snapTarget(Number(value.target ?? DEFAULT_TAB_SETTINGS.target)),
     intensity: clampIntensity(Number(value.intensity ?? DEFAULT_TAB_SETTINGS.intensity)),
     compression: value.compression === true,
+    limiter: value.limiter !== false,
   };
 }
 
