@@ -29,3 +29,27 @@ test("zero target mutes even at zero intensity and unmuting restores unity", () 
     assert.deepEqual(output, input);
   }
 });
+
+test("limiter keeps stereo transients below the ceiling without flattening them", () => {
+  for (const rate of [44100, 48000, 96000]) {
+    for (const bypass of [0, 1]) {
+      const limiter = processor("limiter-processor.js", rate);
+      const delay = Math.round(rate * 0.005);
+      const left = new Float32Array(768);
+      const right = new Float32Array(768);
+      left.set([2, -1.9, 1.85], 127);
+      right[127] = -1;
+      const outputs = [new Float32Array(768), new Float32Array(768)];
+      for (let i = 0; i < left.length; i += 128) {
+        const block = channel => channel.subarray(i, i + 128);
+        limiter.process([[left, right].map(block)], [outputs.map(block)], { bypass: [bypass] });
+      }
+      const peak = delay + 127;
+      const expected = bypass ? 2 : 0.99;
+      assert.ok(Math.abs(outputs[0][peak] - expected) < 1e-6, "peak " + outputs[0][peak]);
+      assert.ok(Math.abs(outputs[1][peak] + expected / 2) < 1e-6);
+      assert.ok(Math.abs(outputs[0][peak + 1]) < expected);
+      assert.ok(outputs[0][peak + 2] < Math.abs(outputs[0][peak + 1]));
+    }
+  }
+});
