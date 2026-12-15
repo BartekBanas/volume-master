@@ -52,6 +52,7 @@ const tickMax = document.querySelector("#tick-max") as HTMLSpanElement;
 const settingsToggle = document.querySelector("#settings-toggle") as HTMLButtonElement;
 const mainView = document.querySelector("#main-view") as HTMLElement;
 const settingsView = document.querySelector("#settings-view") as HTMLElement;
+const appVersion = document.querySelector("#app-version") as HTMLElement;
 const compressionInput = document.querySelector("#compression") as HTMLInputElement;
 const granularitySwitch = document.querySelector(".granularity-switch") as HTMLElement;
 const GRANULARITY_LEVELS: Granularity[] = ["off", "on"];
@@ -515,6 +516,7 @@ function bumpClip(reduction: number): void {
 
 /* startup */
 
+appVersion.textContent = `Version ${chrome.runtime.getManifest().version}`;
 await migrateLegacyUnit();
 settings = await readSettings();
 setUnit(settings.unit);

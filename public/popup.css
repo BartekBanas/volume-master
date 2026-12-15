@@ -244,6 +244,13 @@ main.bypassed :is(.slider-wrap, footer) {
   gap: 10px;
 }
 
+#app-version {
+  justify-self: start;
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 14px;
+}
+
 /* readout */
 
 .readout-row {
