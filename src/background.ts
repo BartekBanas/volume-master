@@ -285,7 +285,7 @@ async function applyToTab(
     if (!state.captured) await capture(tabId, state);
     return await settle(tabId, { ...state, captured: true });
   } catch {
-    return bypass(tabId);
+    return { ...(await bypass(tabId)), captureFailed: true };
   }
 }
 
@@ -353,7 +353,7 @@ async function reset(tabId: number): Promise<TabStateView> {
     try {
       return await settle(tabId, await remember(tabId, patch, messages));
     } catch {
-      return bypass(tabId);
+      return { ...(await bypass(tabId)), captureFailed: true };
     }
   });
 }

@@ -301,7 +301,10 @@ function paint(state: TabStateView, syncSlider = true): void {
   reset.disabled = !state.capturable;
   limiter.disabled = !state.capturable;
   limiter.checked = state.limiter;
-  note.hidden = state.capturable;
+  note.hidden = state.capturable && !state.captureFailed;
+  note.textContent = state.captureFailed
+    ? "Audio processing failed. Bypass is on. Toggle Bypass to retry."
+    : "Can't control this page";
   if (!state.capturable || !state.limiter) setClip(0);
 }
 

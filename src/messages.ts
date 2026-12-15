@@ -51,6 +51,7 @@ export type TabStateView = {
   bypassed: boolean;
   compression: boolean;
   capturable: boolean;
+  captureFailed?: boolean;
   limiter: boolean;
 };
 
