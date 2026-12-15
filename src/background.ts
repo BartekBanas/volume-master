@@ -4,7 +4,7 @@ import {
   isCapturableUrl,
   NATIVE_PERCENT,
   DEFAULT_TARGET,
-  dbFromTarget,
+  formatTargetDb,
   snapPercent,
   snapTarget,
   type BackgroundRequest,
@@ -125,30 +125,25 @@ async function tabState(tabId: number): Promise<OffscreenTabState> {
   return { ...getTabSettings(tabId), captured: await isCaptured(tabId) };
 }
 
-/** Compression target for the badge. Follows the Units setting; mute is −∞ or 0. */
-function targetBadge(position: number): string {
-  if (settings.unit === "percent") return String(snapTarget(position));
-  const db = dbFromTarget(position);
-  return Number.isFinite(db) ? String(Math.round(db)) : "-∞";
+function badgeFor(state: OffscreenTabState) {
+  if (!state.captured) return { text: "", title: "Volume Master" };
+  if ((state.compression ? state.target : state.percent) === 0) {
+    return { text: "0", title: "Volume Master · Muted" };
+  }
+  if (state.compression) {
+    const db = `${formatTargetDb(state.target)} dBFS`;
+    const target = settings.unit === "percent" ? `${state.target}% (${db})` : db;
+    return { text: "CMP", title: `Compression · Target ${target}` };
+  }
+  return { text: String(state.percent), title: "Volume Master" };
 }
 
-/**
- * Gain mode shows the bare percent. Compression mode shows the target in the
- * current unit. Nothing is shown for a Bypassed tab.
- */
 async function setBadge(tabId: number, state: OffscreenTabState): Promise<void> {
-  const text = !state.captured
-    ? ""
-    : state.compression
-      ? targetBadge(state.target)
-      : String(state.percent);
-  if (text === "") {
-    await chrome.action.setBadgeText({ text: "", tabId }).catch(() => undefined);
-    return;
+  const { text, title } = badgeFor(state);
+  if (text) {
+    await chrome.action.setBadgeBackgroundColor({ color: BADGE_COLOR, tabId }).catch(() => undefined);
   }
-  await chrome.action
-    .setBadgeBackgroundColor({ color: BADGE_COLOR, tabId })
-    .catch(() => undefined);
+  await chrome.action.setTitle({ title, tabId }).catch(() => undefined);
   await chrome.action.setBadgeText({ text, tabId }).catch(() => undefined);
 }
 
