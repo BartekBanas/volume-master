@@ -27,7 +27,7 @@ import {
 } from "./settings.js";
 import {
   indexRatio,
-    nearestStopIndex,
+  nearestStopIndex,
   stopsFor,
 } from "./stops.js";
 
@@ -52,6 +52,7 @@ const tickMax = document.querySelector("#tick-max") as HTMLSpanElement;
 const settingsToggle = document.querySelector("#settings-toggle") as HTMLButtonElement;
 const mainView = document.querySelector("#main-view") as HTMLElement;
 const settingsView = document.querySelector("#settings-view") as HTMLElement;
+const appVersion = document.querySelector("#app-version") as HTMLElement;
 const compressionInput = document.querySelector("#compression") as HTMLInputElement;
 const granularitySwitch = document.querySelector(".granularity-switch") as HTMLElement;
 const GRANULARITY_LEVELS: Granularity[] = ["off", "on"];
@@ -269,12 +270,18 @@ function setUnit(next: VolumeUnit): void {
   paintUnitLabels();
 }
 
+// Several percentages can share a thumb position at high gain.
+let displayedValue = NATIVE_PERCENT;
+
 function paintReadout(value: number): void {
+  displayedValue = value;
   if (unit === "db") {
     const text = compressionOn() ? formatTargetDb(value) : formatDb(value);
+    slider.setAttribute("aria-valuetext", value === 0 ? "Mute" : `${text} ${compressionOn() ? "dBFS" : "dB"}`);
     readout.innerHTML = `${text}<span class="unit">dB</span>`;
     return;
   }
+  slider.setAttribute("aria-valuetext", `${value}%`);
   readout.innerHTML = `${value}<span class="unit">%</span>`;
 }
 
@@ -300,7 +307,10 @@ function paint(state: TabStateView, syncSlider = true): void {
   reset.disabled = !state.capturable;
   limiter.disabled = !state.capturable;
   limiter.checked = state.limiter;
-  note.hidden = state.capturable;
+  note.hidden = state.capturable && !state.captureFailed;
+  note.textContent = state.captureFailed
+    ? "Audio processing failed. Bypass is on. Toggle Bypass to retry."
+    : "Can't control this page";
   if (!state.capturable || !state.limiter) setClip(0);
 }
 
@@ -345,22 +355,72 @@ async function apply(build: RequestFor, syncSlider = false): Promise<void> {
         console.warn("background unreachable", err);
         continue;
       }
-      if (state) paint(state, next.sync);
+      if (!state) continue;
+      const pending = queue[0];
+      // Keep the latest slider input visible while earlier replies arrive.
+      if (pending && !next.sync && (pending.request.type === "setGain" || pending.request.type === "setTarget")) {
+        continue;
+      }
+      if (pending && (next.sync || state.compression !== last.compression)) {
+        // A newer gesture owns the controls. Sync both controls from the
+        // final reply so a reset can still update the untouched one.
+        pending.sync = true;
+        continue;
+      }
+      paint(state, next.sync);
     }
   } finally {
     sending = false;
   }
 }
 
-slider.addEventListener("input", () => {
-  const position = Number(slider.value);
-  slider.style.setProperty("--ratio", String(positionRatio(position)));
-  const value = valueFromPosition(position);
+function applySliderValue(value: number): void {
+  paintReadout(value);
   if (compressionOn()) {
     void apply((id) => ({ target: "background", type: "setTarget", tabId: id, percent: value }));
   } else {
     void apply((id) => ({ target: "background", type: "setGain", tabId: id, percent: value }));
   }
+}
+
+slider.addEventListener("input", () => {
+  const position = Number(slider.value);
+  slider.style.setProperty("--ratio", String(positionRatio(position)));
+  applySliderValue(valueFromPosition(position));
+});
+
+slider.addEventListener("keydown", (event) => {
+  // Target and granular sliders already advance one value or stop per arrow.
+  if (slider.disabled || compressionOn() || isGranular() || event.altKey || event.ctrlKey || event.metaKey) return;
+  let value = displayedValue;
+  switch (event.key) {
+    case "Home": value = 0; break;
+    case "End": value = MAX_PERCENT; break;
+    case "ArrowUp":
+    case "ArrowRight":
+    case "ArrowDown":
+    case "ArrowLeft": {
+      const direction = event.key === "ArrowUp" || event.key === "ArrowRight" ? 1 : -1;
+      if (unit === "percent") {
+        const step = event.shiftKey ? 1 : 5;
+        value = Math.max(0, Math.min(MAX_PERCENT, value + direction * step));
+        break;
+      }
+      // Gain is stored in whole percentages. Always move at least one point.
+      const stepDb = event.shiftKey ? 0.1 : 0.5;
+      const desired = Math.round(value * 10 ** (direction * stepDb / 20));
+      const step = Math.max(1, Math.abs(desired - value));
+      do {
+        value = Math.max(0, Math.min(MAX_PERCENT, value + direction * step));
+      } while (value > 0 && value < MAX_PERCENT && formatDb(value) === formatDb(displayedValue));
+      break;
+    }
+    default: return;
+  }
+  event.preventDefault();
+  if (value === displayedValue) return;
+  setSliderPosition(positionFromPercent(value));
+  applySliderValue(value);
 });
 
 const knob = new ArcKnob(knobHost, {
@@ -383,7 +443,7 @@ bypassedChip.addEventListener("click", () => {
 
 function chooseUnit(next: VolumeUnit): void {
   setUnit(next);
-  paintReadout(valueFromSlider());
+  paintReadout(compressionOn() ? last.target : last.percent);
   void writeSettings({ unit: next });
 }
 
@@ -416,15 +476,15 @@ for (const g of GRANULARITY_LEVELS) {
   granularityButtons[g].addEventListener("click", () => chooseGranularity(g));
 }
 
-/** Snap a captured tab to the nearest stop when granularity changes. Never captures. */
+/** Snap the current tab to the nearest stop when granularity changes. Never captures. */
 function applyGranularity(): void {
   paintMode(true);
-  if (!isGranular() || !last.capturable || last.bypassed || tabId === undefined) return;
+  if (!isGranular() || !last.capturable || tabId === undefined) return;
   const value = valueFromSlider();
   if (compressionOn()) {
-    void apply((id) => ({ target: "background", type: "setTarget", tabId: id, percent: value }));
+    void apply((id) => ({ target: "background", type: "setTarget", tabId: id, percent: value, preserveBypass: true }));
   } else {
-    void apply((id) => ({ target: "background", type: "setGain", tabId: id, percent: value }));
+    void apply((id) => ({ target: "background", type: "setGain", tabId: id, percent: value, preserveBypass: true }));
   }
 }
 
@@ -446,7 +506,7 @@ function applySettings(next: Settings): void {
   setGranularityUI(next.granularity);
   if (next.unit !== unit) {
     setUnit(next.unit);
-    paintReadout(valueFromSlider());
+    paintReadout(compressionOn() ? last.target : last.percent);
   }
   if (granularityChanged) {
     applyGranularity();
@@ -458,18 +518,9 @@ function valueFromSlider(): number {
 }
 
 limiter.addEventListener("change", () => {
-  if (!limiter.checked) setClip(0);
-  void send({
-    target: "background",
-    type: "setLimiter",
-    enabled: limiter.checked,
-  })
-    .then((state) => {
-      if (!state) return;
-      limiter.checked = state.limiter;
-      if (!state.limiter) setClip(0);
-    })
-    .catch((err: unknown) => console.warn("background unreachable", err));
+  const enabled = limiter.checked;
+  if (!enabled) setClip(0);
+  void apply((id) => ({ target: "background", type: "setLimiter", tabId: id, enabled }));
 });
 
 /* limiter clip meter */
@@ -515,6 +566,7 @@ function bumpClip(reduction: number): void {
 
 /* startup */
 
+appVersion.textContent = `Version ${chrome.runtime.getManifest().version}`;
 await migrateLegacyUnit();
 settings = await readSettings();
 setUnit(settings.unit);
@@ -535,10 +587,10 @@ chrome.runtime.onMessage.addListener((message: PopupEvent) => {
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 tabId = tab?.id;
 if (tabId === undefined || !isCapturableUrl(tab?.url)) {
-  paint({ ...UNAVAILABLE, limiter: settings.limiter });
+  paint(UNAVAILABLE);
 } else {
   const state = await send({ target: "background", type: "getState", tabId });
-  paint(state ?? { ...UNAVAILABLE, limiter: settings.limiter });
+  paint(state ?? UNAVAILABLE);
   void chrome.runtime.sendMessage({
     target: "background",
     type: "watchMeter",

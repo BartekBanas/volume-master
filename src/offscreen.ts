@@ -15,8 +15,9 @@ type Graph = {
   stream: MediaStream;
   source: MediaStreamAudioSourceNode;
   gain: GainNode;
-  leveler: AudioWorkletNode | null;
-  limiter: AudioWorkletNode | null;
+  leveler: AudioWorkletNode;
+  limiter: AudioWorkletNode;
+  limiterEnabled: boolean;
   /** Gain-mode volume. Retained while compression pins the GainNode at 1.0. */
   percent: number;
   /** Compression-mode target as a square-taper slider position; see targetToRms. */
@@ -28,8 +29,7 @@ type Graph = {
 const ctx = new AudioContext();
 const graphs = new Map<number, Graph>();
 
-let limiterReady: Promise<boolean> | null = null;
-let levelerReady: Promise<boolean> | null = null;
+let workletsReady: Promise<void[]> | undefined;
 let meterTabId: number | null = null;
 
 function percentToGain(percent: number): number {
@@ -50,29 +50,27 @@ function setBypass(node: AudioWorkletNode, enabled: boolean): void {
 
 /** Apply this graph's mode: who carries the volume, gain or leveler. */
 function applyMode(graph: Graph): void {
-  if (graph.compression && graph.leveler) {
+  if (graph.compression) {
     rampGain(graph.gain, 1);
     param(graph.leveler, "target")?.setValueAtTime(targetToRms(graph.target), ctx.currentTime);
     param(graph.leveler, "intensity")?.setValueAtTime(graph.intensity, ctx.currentTime);
     setBypass(graph.leveler, true);
   } else {
-    if (graph.leveler) setBypass(graph.leveler, false);
+    setBypass(graph.leveler, false);
     rampGain(graph.gain, percentToGain(graph.percent));
   }
 }
 
-function loadWorklet(file: string): Promise<boolean> {
-  return ctx.audioWorklet
-    .addModule(chrome.runtime.getURL(file))
-    .then(() => true)
-    .catch(() => false);
-}
-
-async function ensureWorklets(): Promise<{ limiter: boolean; leveler: boolean }> {
-  limiterReady ??= loadWorklet("limiter-processor.js");
-  levelerReady ??= loadWorklet("leveler-processor.js");
-  const [limiter, leveler] = await Promise.all([limiterReady, levelerReady]);
-  return { limiter, leveler };
+function ensureWorklets(): Promise<void[]> {
+  workletsReady ??= Promise.all(
+    ["limiter-processor.js", "leveler-processor.js"].map(file =>
+      ctx.audioWorklet.addModule(chrome.runtime.getURL(file)),
+    ),
+  ).catch(error => {
+    workletsReady = undefined;
+    throw error;
+  });
+  return workletsReady;
 }
 
 const WORKLET_OPTIONS: AudioWorkletNodeOptions = {
@@ -111,8 +109,8 @@ async function detach(tabId: number): Promise<void> {
   graphs.delete(tabId);
   graph.source.disconnect();
   graph.gain.disconnect();
-  graph.leveler?.disconnect();
-  graph.limiter?.disconnect();
+  graph.leveler.disconnect();
+  graph.limiter.disconnect();
   for (const track of graph.stream.getTracks()) {
     track.stop();
   }
@@ -131,6 +129,11 @@ async function attach(tabId: number, streamId: string, options: AttachOptions): 
   if (ctx.state === "suspended") {
     await ctx.resume();
   }
+  // Both stages must be available before capture, including for later mode changes.
+  await ensureWorklets();
+  const leveler = createLeveler();
+  const limiter = createLimiter(tabId);
+  setBypass(limiter, options.limiter);
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: {
       mandatory: {
@@ -144,43 +147,21 @@ async function attach(tabId: number, streamId: string, options: AttachOptions): 
   const gain = ctx.createGain();
   gain.gain.value = options.compression ? 1 : percentToGain(options.percent);
 
-  const ready = await ensureWorklets();
-  let limiter: AudioWorkletNode | null = null;
-  let leveler: AudioWorkletNode | null = null;
-  if (ready.limiter) {
-    try {
-      limiter = createLimiter(tabId);
-      setBypass(limiter, options.limiter);
-    } catch {
-      limiter = null;
-    }
-  }
-  if (ready.leveler) {
-    try {
-      leveler = createLeveler();
-    } catch {
-      leveler = null;
-    }
-  }
-
-  let tail: AudioNode = source.connect(gain);
-  if (leveler) tail = tail.connect(leveler);
-  if (limiter) tail = tail.connect(limiter);
-  tail.connect(ctx.destination);
-
   const graph: Graph = {
     stream,
     source,
     gain,
     leveler,
     limiter,
+    limiterEnabled: options.limiter,
     percent: options.percent,
     target: options.target,
     intensity: options.intensity,
     compression: options.compression,
   };
-  graphs.set(tabId, graph);
   applyMode(graph);
+  source.connect(gain).connect(leveler).connect(limiter).connect(ctx.destination);
+  graphs.set(tabId, graph);
 }
 
 function setGain(tabId: number, percent: number): void {
@@ -194,8 +175,11 @@ function setTarget(tabId: number, percent: number): void {
   const graph = graphs.get(tabId);
   if (!graph) return;
   graph.target = percent;
-  if (graph.compression && graph.leveler) {
-    param(graph.leveler, "target")?.setTargetAtTime(targetToRms(percent), ctx.currentTime, 0.02);
+  if (graph.compression) {
+    const target = param(graph.leveler, "target");
+    // The processor needs exact zero for mute and ramps gain over one block.
+    if (percent === 0) target?.setValueAtTime(0, ctx.currentTime);
+    else target?.setTargetAtTime(targetToRms(percent), ctx.currentTime, 0.02);
   }
 }
 
@@ -203,15 +187,16 @@ function setIntensity(tabId: number, intensity: number): void {
   const graph = graphs.get(tabId);
   if (!graph) return;
   graph.intensity = intensity;
-  if (graph.compression && graph.leveler) {
+  if (graph.compression) {
     param(graph.leveler, "intensity")?.setTargetAtTime(intensity, ctx.currentTime, 0.02);
   }
 }
 
-function setLimiter(enabled: boolean): void {
-  for (const graph of graphs.values()) {
-    if (graph.limiter) setBypass(graph.limiter, enabled);
-  }
+function setLimiter(tabId: number, enabled: boolean): void {
+  const graph = graphs.get(tabId);
+  if (!graph) return;
+  setBypass(graph.limiter, enabled);
+  graph.limiterEnabled = enabled;
 }
 
 function setCompression(tabId: number, enabled: boolean): void {
@@ -230,6 +215,7 @@ function getState(tabId: number): OffscreenTabState {
         target: graph.target,
         intensity: graph.intensity,
         compression: graph.compression,
+        limiter: graph.limiterEnabled,
       }
     : {
         captured: false,
@@ -237,6 +223,7 @@ function getState(tabId: number): OffscreenTabState {
         target: DEFAULT_TARGET,
         intensity: DEFAULT_INTENSITY,
         compression: false,
+        limiter: true,
       };
 }
 
@@ -270,7 +257,7 @@ async function handle(message: OffscreenRequest): Promise<unknown> {
     case "listStates":
       return { ok: true, states: listStates() };
     case "setLimiter":
-      setLimiter(message.enabled);
+      setLimiter(message.tabId, message.enabled);
       return { ok: true };
     case "detach":
       await detach(message.tabId);

@@ -21,6 +21,7 @@ class PeakLimiterProcessor extends AudioWorkletProcessor {
     this.delaySamples = Math.max(1, Math.round(LOOKAHEAD_SEC * sampleRate));
     this.writeIndex = 0;
     this.envelope = 0;
+    this.holdSamples = 0;
     this.buffers = [];
     this.releaseCoeff = Math.exp(-1 / (RELEASE_SEC * sampleRate));
     this.peakReduction = 0;
@@ -54,18 +55,26 @@ class PeakLimiterProcessor extends AudioWorkletProcessor {
     const threshold = THRESHOLD;
 
     for (let i = 0; i < frames; i++) {
+      const idx = this.writeIndex;
       let peak = 0;
+      let outputPeak = 0;
       for (let c = 0; c < channelCount; c++) {
         const samples = input[c];
         const x = samples ? samples[i] ?? 0 : 0;
         const ax = x < 0 ? -x : x;
         if (ax > peak) peak = ax;
+        outputPeak = Math.max(outputPeak, Math.abs(this.buffers[c][idx]));
       }
 
-      if (peak > this.envelope) {
+      // Hold the peak until its delayed sample reaches the output.
+      if (peak >= this.envelope) {
         this.envelope = peak;
+        this.holdSamples = delay;
+      } else if (this.holdSamples > 0) {
+        this.holdSamples--;
       } else {
-        this.envelope = peak + coeff * (this.envelope - peak);
+        // A second, slightly smaller peak may have arrived during the hold.
+        this.envelope = Math.max(outputPeak, peak + coeff * (this.envelope - peak));
       }
 
       let gain = 1;
@@ -75,7 +84,6 @@ class PeakLimiterProcessor extends AudioWorkletProcessor {
         if (reduction > this.peakReduction) this.peakReduction = reduction;
       }
 
-      const idx = this.writeIndex;
       for (let c = 0; c < channelCount; c++) {
         const samples = input[c];
         const dest = output[c];
@@ -83,12 +91,7 @@ class PeakLimiterProcessor extends AudioWorkletProcessor {
         const x = samples ? samples[i] ?? 0 : 0;
         const delayed = this.buffers[c][idx] ?? 0;
         this.buffers[c][idx] = x;
-        let y = bypass ? delayed : delayed * gain;
-        if (!bypass) {
-          if (y > 1) y = 1;
-          else if (y < -1) y = -1;
-        }
-        dest[i] = y;
+        dest[i] = delayed * gain;
       }
 
       this.writeIndex = idx + 1 === delay ? 0 : idx + 1;
