@@ -35,7 +35,7 @@ Per-tab volume control for Chrome, from 0% to 2000%.
   </tr>
 </table>
 
-Bypass leaves a tab uncaptured until you move a control. Saved values return when capture resumes. The peak limiter at the end of the chain is on by default.
+Bypass leaves a tab uncaptured until you move a control. Saved values return when capture resumes. The peak limiter is on by default for each tab. Changing it affects only the current tab and leaves Bypass unchanged.
 
 ## Install
 

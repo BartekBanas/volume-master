@@ -87,11 +87,11 @@ class AutoLevelerProcessor extends AudioWorkletProcessor {
     const intensity = parameters.intensity[0] ?? 0.5;
 
     let nextGain = this.gain;
-    if (intensity <= 0) {
-      nextGain = 1;
-    } else if (target <= 0) {
-      // A 0% target means mute; the MIN_GAIN floor below would leave it audible.
+    if (target <= 0) {
+      // Mute takes precedence over unity gain at zero intensity.
       nextGain = 0;
+    } else if (intensity <= 0) {
+      nextGain = 1;
     } else if (rms >= NOISE_FLOOR) {
       let desired = target / rms;
       if (desired > MAX_GAIN) desired = MAX_GAIN;

@@ -60,7 +60,7 @@ _Avoid_: step, notch, preset, detent
 
 **Limiter**:
 The peak-catching stage at the end of the audio chain that stops loud gain from
-clipping. Independent of both modes and controlled from the popup footer.
+clipping. Enabled by default per tab and controlled from the popup footer. Changing it leaves Bypassed unchanged.
 _Avoid_: clipper, compressor
 
 **Capturable tab**:

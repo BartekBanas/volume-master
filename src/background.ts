@@ -4,7 +4,7 @@ import {
   isCapturableUrl,
   NATIVE_PERCENT,
   DEFAULT_TARGET,
-  dbFromTarget,
+  formatTargetDb,
   snapPercent,
   snapTarget,
   type BackgroundRequest,
@@ -17,7 +17,6 @@ import {
   DEFAULT_SETTINGS,
   onSettingsChanged,
   readSettings,
-  writeSettings,
   type Settings,
 } from "./settings.js";
 import {
@@ -59,13 +58,6 @@ const settingsReady: Promise<void> = readSettings().then((loaded) => {
 onSettingsChanged((next) => {
   const previous = settings;
   settings = next;
-  if (next.limiter !== previous.limiter) {
-    void (async () => {
-      if (await hasOffscreen()) {
-        await sendOffscreen({ target: "offscreen", type: "setLimiter", enabled: next.limiter });
-      }
-    })();
-  }
   if (next.unit !== previous.unit) {
     void refreshBadges();
   }
@@ -125,30 +117,25 @@ async function tabState(tabId: number): Promise<OffscreenTabState> {
   return { ...getTabSettings(tabId), captured: await isCaptured(tabId) };
 }
 
-/** Compression target for the badge. Follows the Units setting; mute is −∞ or 0. */
-function targetBadge(position: number): string {
-  if (settings.unit === "percent") return String(snapTarget(position));
-  const db = dbFromTarget(position);
-  return Number.isFinite(db) ? String(Math.round(db)) : "-∞";
+function badgeFor(state: OffscreenTabState) {
+  if (!state.captured) return { text: "", title: "Volume Master" };
+  if ((state.compression ? state.target : state.percent) === 0) {
+    return { text: "0", title: "Volume Master · Muted" };
+  }
+  if (state.compression) {
+    const db = `${formatTargetDb(state.target)} dBFS`;
+    const target = settings.unit === "percent" ? `${state.target}% (${db})` : db;
+    return { text: "CMP", title: `Compression · Target ${target}` };
+  }
+  return { text: String(state.percent), title: "Volume Master" };
 }
 
-/**
- * Gain mode shows the bare percent. Compression mode shows the target in the
- * current unit. Nothing is shown for a Bypassed tab.
- */
 async function setBadge(tabId: number, state: OffscreenTabState): Promise<void> {
-  const text = !state.captured
-    ? ""
-    : state.compression
-      ? targetBadge(state.target)
-      : String(state.percent);
-  if (text === "") {
-    await chrome.action.setBadgeText({ text: "", tabId }).catch(() => undefined);
-    return;
+  const { text, title } = badgeFor(state);
+  if (text) {
+    await chrome.action.setBadgeBackgroundColor({ color: BADGE_COLOR, tabId }).catch(() => undefined);
   }
-  await chrome.action
-    .setBadgeBackgroundColor({ color: BADGE_COLOR, tabId })
-    .catch(() => undefined);
+  await chrome.action.setTitle({ title, tabId }).catch(() => undefined);
   await chrome.action.setBadgeText({ text, tabId }).catch(() => undefined);
 }
 
@@ -184,7 +171,7 @@ async function capture(tabId: number, state: TabSettings): Promise<void> {
     percent: state.percent,
     targetPercent: state.target,
     intensity: state.intensity,
-    limiter: settings.limiter,
+    limiter: state.limiter,
     compression: state.compression,
   });
   if (!result?.ok) {
@@ -220,7 +207,7 @@ function view(state: OffscreenTabState, capturable: boolean): TabStateView {
     bypassed: !state.captured,
     compression: state.compression,
     capturable,
-    limiter: settings.limiter,
+    limiter: state.limiter,
   };
 }
 
@@ -244,10 +231,12 @@ async function watchMeter(tabId: number | null): Promise<void> {
   }
 }
 
-/** Persists the flag; the onSettingsChanged listener pushes it to the offscreen graph. */
-async function setLimiter(enabled: boolean): Promise<TabStateView> {
-  await writeSettings({ limiter: enabled });
-  return { ...view(DEFAULT_STATE, true), limiter: enabled };
+async function setLimiter(tabId: number, enabled: boolean): Promise<TabStateView> {
+  return whenCapturable(tabId, () =>
+    applyToTab(tabId, { limiter: enabled }, [
+      { target: "offscreen", type: "setLimiter", tabId, enabled },
+    ], true),
+  );
 }
 
 async function sendAll(messages: OffscreenRequest[]): Promise<void> {
@@ -279,36 +268,38 @@ async function bypass(tabId: number): Promise<TabStateView> {
   return view({ ...getTabSettings(tabId), captured: false }, true);
 }
 
-/** Apply a change and turn Bypassed off, capturing with the remembered values. */
+/** Slider gestures start capture. Snapping a saved setting preserves Bypass. */
 async function applyToTab(
   tabId: number,
   patch: Partial<TabSettings>,
   messages: OffscreenRequest[],
+  preserveBypass = false,
 ): Promise<TabStateView> {
   try {
     const state = await remember(tabId, patch, messages);
+    if (!state.captured && preserveBypass) return view(state, true);
     if (!state.captured) await capture(tabId, state);
     return await settle(tabId, { ...state, captured: true });
   } catch {
-    return bypass(tabId);
+    return { ...(await bypass(tabId)), captureFailed: true };
   }
 }
 
-async function setGain(tabId: number, percent: number): Promise<TabStateView> {
+async function setGain(tabId: number, percent: number, preserveBypass = false): Promise<TabStateView> {
   return whenCapturable(tabId, () => {
     const snapped = snapPercent(percent);
     return applyToTab(tabId, { percent: snapped }, [
       { target: "offscreen", type: "setGain", tabId, percent: snapped },
-    ]);
+    ], preserveBypass);
   });
 }
 
-async function setTarget(tabId: number, percent: number): Promise<TabStateView> {
+async function setTarget(tabId: number, percent: number, preserveBypass = false): Promise<TabStateView> {
   return whenCapturable(tabId, () => {
     const snapped = snapTarget(percent);
     return applyToTab(tabId, { target: snapped }, [
       { target: "offscreen", type: "setTarget", tabId, percent: snapped },
-    ]);
+    ], preserveBypass);
   });
 }
 
@@ -358,7 +349,7 @@ async function reset(tabId: number): Promise<TabStateView> {
     try {
       return await settle(tabId, await remember(tabId, patch, messages));
     } catch {
-      return bypass(tabId);
+      return { ...(await bypass(tabId)), captureFailed: true };
     }
   });
 }
@@ -389,7 +380,7 @@ async function dispatch(message: BackgroundRequest): Promise<unknown> {
     case "getState":
       return getState(message.tabId);
     case "setLimiter":
-      return setLimiter(message.enabled);
+      return setLimiter(message.tabId, message.enabled);
     case "setCompression":
       return setCompression(message.tabId, message.enabled);
     case "watchMeter":
@@ -397,9 +388,9 @@ async function dispatch(message: BackgroundRequest): Promise<unknown> {
     case "unwatchMeter":
       return watchMeter(null);
     case "setGain":
-      return setGain(message.tabId, message.percent);
+      return setGain(message.tabId, message.percent, message.preserveBypass);
     case "setTarget":
-      return setTarget(message.tabId, message.percent);
+      return setTarget(message.tabId, message.percent, message.preserveBypass);
     case "setIntensity":
       return setIntensity(message.tabId, message.intensity);
     case "setBypassed":
