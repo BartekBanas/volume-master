@@ -82,7 +82,15 @@ jobs:
           VERSION: ${{ needs.check.outputs.version }}
           ARCHIVE: ${{ steps.package.outputs.archive }}
         run: |
+          # GitHub's generated notes credit every PR "by @author". Drop the
+          # mention, since the same person wrote them all.
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f tag_name="$VERSION" \
+            -f target_commitish="$GITHUB_SHA" \
+            --jq .body \
+            | sed -E 's/ by @[A-Za-z0-9-]+ in / in /' > notes.md
+
           gh release create "$VERSION" "$ARCHIVE" \
             --target "$GITHUB_SHA" \
             --title "$VERSION" \
-            --generate-notes
+            --notes-file notes.md
