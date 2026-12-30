@@ -221,7 +221,10 @@ async function whenCapturable(
 }
 
 async function getState(tabId: number): Promise<TabStateView> {
-  return whenCapturable(tabId, async () => view(await tabState(tabId), true));
+  return whenCapturable(tabId, async () => {
+    const state = await tabState(tabId);
+    return state.captured ? settle(tabId, state) : view(state, true);
+  });
 }
 
 async function watchMeter(tabId: number | null): Promise<void> {
@@ -354,8 +357,15 @@ async function reset(tabId: number): Promise<TabStateView> {
   });
 }
 
+/** Chromium clears per-tab action badges on navigation; re-apply for captured tabs. */
+async function restoreBadge(tabId: number): Promise<void> {
+  await Promise.all([settingsReady, tabSettingsReady]);
+  const state = await tabState(tabId);
+  if (state.captured) await setBadge(tabId, state);
+}
+
 async function recapture(tabId: number): Promise<void> {
-  await tabSettingsReady;
+  await Promise.all([settingsReady, tabSettingsReady]);
   if (!(await isCaptured(tabId))) return;
   const state = getTabSettings(tabId);
   try {
@@ -415,9 +425,12 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 
 chrome.tabs.onUpdated.addListener((tabId, info) => {
   if (info.url) needsRecapture.add(tabId);
-  if (info.status !== "complete" || !needsRecapture.has(tabId)) return;
-  needsRecapture.delete(tabId);
-  void recapture(tabId);
+  if (info.status !== "complete") return;
+  if (needsRecapture.delete(tabId)) {
+    void recapture(tabId);
+    return;
+  }
+  void restoreBadge(tabId);
 });
 
 function restorableState(

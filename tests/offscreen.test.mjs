@@ -61,8 +61,8 @@ test("limiter follows its tab across bypass and recapture without changing other
   limiters.length = 0;
   const session = {};
   const event = { addListener() {} };
-  const noop = async () => {};
-  let request;
+  const badges = new Map();
+  let request, onUpdated;
   Object.assign(chrome.runtime, {
     ContextType: {}, getContexts: async () => [{}], sendMessage: send,
     onMessage: { addListener(listener) {
@@ -76,10 +76,20 @@ test("limiter follows its tab across bypass and recapture without changing other
       session: { get: async () => session, set: async patch => Object.assign(session, patch) },
       onChanged: event,
     },
-    tabs: { get: async () => ({ url: "https://example.com" }), onUpdated: event, onRemoved: event },
+    tabs: {
+      get: async () => ({ url: "https://example.com" }),
+      onUpdated: { addListener(listener) { onUpdated = listener; } },
+      onRemoved: event,
+    },
     windows: { onRemoved: event },
     tabCapture: { getMediaStreamId: async () => "stream", onStatusChanged: event },
-    action: { setTitle: noop, setBadgeText: noop, setBadgeBackgroundColor: noop },
+    action: {
+      setTitle: async ({ tabId, title }) => { badges.set(tabId, { ...badges.get(tabId), title }); },
+      setBadgeText: async ({ tabId, text }) => { badges.set(tabId, { ...badges.get(tabId), text }); },
+      setBadgeBackgroundColor: async ({ tabId, color }) => {
+        badges.set(tabId, { ...badges.get(tabId), color });
+      },
+    },
   });
   await import("../dist/background.js");
   const capture = id => request(id, "setBypassed", { bypassed: false });
@@ -97,4 +107,27 @@ test("limiter follows its tab across bypass and recapture without changing other
   await request(2, "setBypassed", { bypassed: true });
   assert.equal((await capture(2)).limiter, false);
   assert.equal(limiters[2].bypass, 1);
+
+  // Chromium clears per-tab badges on reload without sending a changed URL.
+  await request(1, "setGain", { percent: 762 });
+  assert.equal(badges.get(1).text, "762");
+  const capturesBeforeReload = captures;
+  badges.delete(1);
+  onUpdated(1, { status: "loading" });
+  onUpdated(1, { status: "complete" });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(badges.get(1)?.text, "762");
+  assert.equal(captures, capturesBeforeReload);
+
+  // Bypassed tabs stay blank on reload.
+  await request(2, "setBypassed", { bypassed: true });
+  badges.delete(2);
+  onUpdated(2, { status: "complete" });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(badges.has(2), false);
+
+  // Opening the popup also heals a cleared badge on a captured tab.
+  badges.delete(1);
+  await request(1, "getState");
+  assert.equal(badges.get(1)?.text, "762");
 });
